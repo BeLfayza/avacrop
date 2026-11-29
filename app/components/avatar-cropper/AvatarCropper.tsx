@@ -21,6 +21,46 @@ import type { ImageAsset, Point } from "./types";
 import styles from "./AvatarCropper.module.css";
 
 const MAX_FILE_SIZE = 25 * 1024 * 1024;
+const MAX_REMOTE_URL_LENGTH = 4096;
+const IMAGE_QUERY_PARAM = "image";
+const SOURCE_QUERY_PARAM = "source";
+
+const REMOTE_SOURCE_LABELS: Record<string, string> = {
+  nimekdex: "NimekDex",
+};
+
+type RemoteStatus = "idle" | "loading" | "loaded" | "error";
+
+class RemoteImageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RemoteImageError";
+  }
+}
+
+function parseRemoteImageUrl(rawUrl: string): URL | null {
+  const value = rawUrl.trim();
+  if (!value || value.length > MAX_REMOTE_URL_LENGTH) return null;
+
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+function fileNameFromUrl(url: URL) {
+  const segment = url.pathname.split("/").filter(Boolean).pop() || "";
+  let name = segment;
+  try {
+    name = decodeURIComponent(segment);
+  } catch {
+    // Keep the raw path segment when it is not valid percent-encoding.
+  }
+  return name.slice(0, 120) || "remote-image";
+}
 
 function loadImage(url: string) {
   return new Promise<HTMLImageElement>((resolve, reject) => {
@@ -55,15 +95,54 @@ export default function AvatarCropper() {
   const [isLoading, setIsLoading] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isReplacementDrag, setIsReplacementDrag] = useState(false);
+  const [remoteStatus, setRemoteStatus] = useState<RemoteStatus>("idle");
+  const [remoteOrigin, setRemoteOrigin] = useState<string | null>(null);
+  const remoteAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     return () => {
       if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
+      remoteAbortRef.current?.abort();
     };
   }, []);
 
+  const commitImage = useCallback(
+    (
+      element: HTMLImageElement,
+      url: string,
+      fileName: string,
+      fileSize: number,
+    ) => {
+      if (objectUrlRef.current && objectUrlRef.current !== url) {
+        URL.revokeObjectURL(objectUrlRef.current);
+      }
+      objectUrlRef.current = url;
+
+      const nextImage: ImageAsset = {
+        element,
+        fileName,
+        fileSize,
+        height: element.naturalHeight,
+        url,
+        width: element.naturalWidth,
+      };
+
+      setImage(nextImage);
+      setCenter({
+        x: nextImage.width / 2,
+        y: nextImage.height / 2,
+      });
+      setZoom(1);
+      setCircularPreview(false);
+    },
+    [],
+  );
+
   const handleFile = useCallback(async (file: File) => {
     setError(null);
+    setRemoteStatus("idle");
+    setRemoteOrigin(null);
+    remoteAbortRef.current?.abort();
 
     if (!file.type.startsWith("image/")) {
       setError("Please choose an image file.");
@@ -91,25 +170,7 @@ export default function AvatarCropper() {
         throw new Error("Image has no dimensions");
       }
 
-      if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
-      objectUrlRef.current = nextUrl;
-
-      const nextImage: ImageAsset = {
-        element,
-        fileName: file.name || "Untitled image",
-        fileSize: file.size,
-        height: element.naturalHeight,
-        url: nextUrl,
-        width: element.naturalWidth,
-      };
-
-      setImage(nextImage);
-      setCenter({
-        x: nextImage.width / 2,
-        y: nextImage.height / 2,
-      });
-      setZoom(1);
-      setCircularPreview(false);
+      commitImage(element, nextUrl, file.name || "Untitled image", file.size);
     } catch {
       URL.revokeObjectURL(nextUrl);
       if (requestId === loadRequestRef.current) {
@@ -118,7 +179,150 @@ export default function AvatarCropper() {
     } finally {
       if (requestId === loadRequestRef.current) setIsLoading(false);
     }
-  }, []);
+  }, [commitImage]);
+
+  const loadRemoteImage = useCallback(
+    async (rawUrl: string, originLabel: string | null) => {
+      setError(null);
+
+      const parsedUrl = parseRemoteImageUrl(rawUrl);
+      if (!parsedUrl) {
+        setRemoteStatus("error");
+        setError(
+          "That image link is not a valid http(s) URL. Please upload the image instead.",
+        );
+        return;
+      }
+
+      remoteAbortRef.current?.abort();
+      const controller = new AbortController();
+      remoteAbortRef.current = controller;
+      const requestId = ++loadRequestRef.current;
+      setRemoteStatus("loading");
+      setIsLoading(true);
+
+      try {
+        // Fetch as a blob so the image is same-origin and the crop canvas stays
+        // untainted. Servers without CORS headers reject this and fall through
+        // to the message below instead of silently producing a broken export.
+        const response = await fetch(parsedUrl.toString(), {
+          mode: "cors",
+          credentials: "omit",
+          signal: controller.signal,
+        });
+
+        if (!response.ok) {
+          throw new RemoteImageError(
+            `The image link returned an error (HTTP ${response.status}). Please upload the image instead.`,
+          );
+        }
+
+        const contentType = (
+          response.headers.get("content-type") || ""
+        ).toLowerCase();
+        if (contentType && !contentType.startsWith("image/")) {
+          throw new RemoteImageError(
+            "That link does not point to an image file. Please upload the image instead.",
+          );
+        }
+
+        const contentLength = Number(response.headers.get("content-length"));
+        if (Number.isFinite(contentLength) && contentLength > MAX_FILE_SIZE) {
+          throw new RemoteImageError(
+            "That image is over 25 MB. Please choose a smaller image.",
+          );
+        }
+
+        const blob = await response.blob();
+        if (!blob.size) {
+          throw new RemoteImageError(
+            "That link returned an empty file. Please upload the image instead.",
+          );
+        }
+        if (blob.size > MAX_FILE_SIZE) {
+          throw new RemoteImageError(
+            "That image is over 25 MB. Please choose a smaller image.",
+          );
+        }
+        if (blob.type && !blob.type.startsWith("image/")) {
+          throw new RemoteImageError(
+            "That link does not point to an image file. Please upload the image instead.",
+          );
+        }
+
+        const nextUrl = URL.createObjectURL(blob);
+        let element: HTMLImageElement;
+        try {
+          element = await loadImage(nextUrl);
+        } catch {
+          URL.revokeObjectURL(nextUrl);
+          throw new RemoteImageError(
+            "This image could not be opened. Try a JPG, PNG, WEBP, or AVIF.",
+          );
+        }
+
+        if (requestId !== loadRequestRef.current) {
+          URL.revokeObjectURL(nextUrl);
+          return;
+        }
+
+        if (!element.naturalWidth || !element.naturalHeight) {
+          URL.revokeObjectURL(nextUrl);
+          throw new RemoteImageError(
+            "This image could not be opened. Try a JPG, PNG, WEBP, or AVIF.",
+          );
+        }
+
+        commitImage(
+          element,
+          nextUrl,
+          fileNameFromUrl(parsedUrl),
+          blob.size,
+        );
+        setRemoteStatus("loaded");
+        setRemoteOrigin(originLabel || "the provided link");
+      } catch (loadError) {
+        if (loadError instanceof DOMException && loadError.name === "AbortError") {
+          return;
+        }
+        if (requestId !== loadRequestRef.current) return;
+
+        setRemoteStatus("error");
+        setError(
+          loadError instanceof RemoteImageError
+            ? loadError.message
+            : "This image cannot be loaded from its link because the site blocks cross-origin access (CORS). Download the image, then upload it here.",
+        );
+      } finally {
+        if (requestId === loadRequestRef.current) setIsLoading(false);
+        if (remoteAbortRef.current === controller) {
+          remoteAbortRef.current = null;
+        }
+      }
+    },
+    [commitImage],
+  );
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const rawImage = params.get(IMAGE_QUERY_PARAM);
+    if (!rawImage) return;
+
+    const source = params.get(SOURCE_QUERY_PARAM)?.toLowerCase() || "";
+    const originLabel = REMOTE_SOURCE_LABELS[source] || null;
+    let cancelled = false;
+
+    // Start after mount so the initial render has already painted the
+    // dropzone; this also keeps the effect free of synchronous state updates.
+    queueMicrotask(() => {
+      if (!cancelled) void loadRemoteImage(rawImage, originLabel);
+    });
+
+    return () => {
+      cancelled = true;
+      remoteAbortRef.current?.abort();
+    };
+  }, [loadRemoteImage]);
 
   function handleInputChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -238,10 +442,24 @@ export default function AvatarCropper() {
         onChange={handleInputChange}
       />
 
+      {image && remoteOrigin && (
+        <p className={styles.remoteBanner} role="status">
+          <span className={styles.remoteDot} aria-hidden="true" />
+          <span>
+            Image loaded from <strong>{remoteOrigin}</strong>
+            {" — "}
+            processed on your device
+          </span>
+        </p>
+      )}
+
       {!image ? (
         <UploadDropzone
           error={error}
           isLoading={isLoading}
+          loadingMessage={
+            remoteStatus === "loading" ? "Loading image from link…" : undefined
+          }
           onBrowse={openFileDialog}
           onFile={(file) => void handleFile(file)}
         />

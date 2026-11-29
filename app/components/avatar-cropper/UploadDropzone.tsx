@@ -5,6 +5,7 @@ import styles from "./AvatarCropper.module.css";
 type UploadDropzoneProps = {
   error: string | null;
   isLoading: boolean;
+  loadingMessage?: string;
   onBrowse: () => void;
   onFile: (file: File) => void;
 };
@@ -12,6 +13,7 @@ type UploadDropzoneProps = {
 export default function UploadDropzone({
   error,
   isLoading,
+  loadingMessage = "Reading your image…",
   onBrowse,
   onFile,
 }: UploadDropzoneProps) {
@@ -78,7 +80,7 @@ export default function UploadDropzone({
           <div className={styles.uploadCopy}>
             <h3>
               {isLoading
-                ? "Reading your image…"
+                ? loadingMessage
                 : isDragging
                   ? "Drop it here"
                   : "Upload a photo"}
