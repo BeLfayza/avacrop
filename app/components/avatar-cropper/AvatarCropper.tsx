@@ -9,6 +9,7 @@ import {
   type DragEvent,
 } from "react";
 import CropControls from "./CropControls";
+import CropHistory from "./CropHistory";
 import CropViewport from "./CropViewport";
 import UploadDropzone from "./UploadDropzone";
 import {
@@ -17,6 +18,15 @@ import {
   getCropSize,
   OUTPUT_SIZE,
 } from "./cropMath";
+import {
+  MAX_HISTORY_ENTRIES,
+  clearCropHistory,
+  deleteCropHistory,
+  readCropHistory,
+  saveCropHistory,
+  type CropHistoryItem,
+  type StoredCrop,
+} from "./history";
 import type { ImageAsset, Point } from "./types";
 import styles from "./AvatarCropper.module.css";
 
@@ -98,11 +108,46 @@ export default function AvatarCropper() {
   const [remoteStatus, setRemoteStatus] = useState<RemoteStatus>("idle");
   const [remoteOrigin, setRemoteOrigin] = useState<string | null>(null);
   const remoteAbortRef = useRef<AbortController | null>(null);
+  const [history, setHistory] = useState<CropHistoryItem[]>([]);
+  const historyUrlsRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    const active = new Set(history.map((item) => item.url));
+
+    historyUrlsRef.current.forEach((url) => {
+      if (!active.has(url)) URL.revokeObjectURL(url);
+    });
+    historyUrlsRef.current = [...active];
+  }, [history]);
 
   useEffect(() => {
     return () => {
       if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
       remoteAbortRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        const stored = await readCropHistory();
+        if (cancelled) return;
+
+        setHistory(
+          stored.map((item) => ({
+            ...item,
+            url: URL.createObjectURL(item.blob),
+          })),
+        );
+      } catch {
+        // History is optional; the cropper keeps working without it.
+      }
+    })();
+
+    return () => {
+      cancelled = true;
     };
   }, []);
 
@@ -137,6 +182,17 @@ export default function AvatarCropper() {
     },
     [],
   );
+
+  const addHistoryEntry = useCallback((stored: StoredCrop) => {
+    const entry: CropHistoryItem = {
+      ...stored,
+      url: URL.createObjectURL(stored.blob),
+    };
+
+    setHistory((current) =>
+      [entry, ...current].slice(0, MAX_HISTORY_ENTRIES),
+    );
+  }, []);
 
   const handleFile = useCallback(async (file: File) => {
     setError(null);
@@ -420,15 +476,70 @@ export default function AvatarCropper() {
       const downloadUrl = URL.createObjectURL(blob);
       const link = document.createElement("a");
       const baseName = image.fileName.replace(/\.[^.]+$/, "") || "avatar";
+      const downloadName = `${baseName}-crop.png`;
       link.href = downloadUrl;
-      link.download = `${baseName}-crop.png`;
+      link.download = downloadName;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 0);
+
+      void (async () => {
+        try {
+          addHistoryEntry(await saveCropHistory(blob, downloadName));
+        } catch {
+          // Saving history is best-effort; the download already started.
+        }
+      })();
     } catch {
       setError("The crop could not be exported. Please try again.");
     } finally {
       setIsExporting(false);
     }
+  }
+
+  async function openHistoryEntry(entry: CropHistoryItem) {
+    setError(null);
+    setRemoteStatus("idle");
+    setRemoteOrigin(null);
+    remoteAbortRef.current?.abort();
+
+    const requestId = ++loadRequestRef.current;
+    const nextUrl = URL.createObjectURL(entry.blob);
+    setIsLoading(true);
+
+    try {
+      const element = await loadImage(nextUrl);
+
+      if (requestId !== loadRequestRef.current) {
+        URL.revokeObjectURL(nextUrl);
+        return;
+      }
+
+      commitImage(element, nextUrl, entry.fileName, entry.size);
+    } catch {
+      URL.revokeObjectURL(nextUrl);
+      if (requestId === loadRequestRef.current) {
+        setError("This saved crop could not be reopened. Please try again.");
+      }
+    } finally {
+      if (requestId === loadRequestRef.current) setIsLoading(false);
+    }
+  }
+
+  function downloadHistoryEntry(entry: CropHistoryItem) {
+    const link = document.createElement("a");
+    link.href = entry.url;
+    link.download = entry.fileName;
+    link.click();
+  }
+
+  function removeHistoryEntry(id: string) {
+    setHistory((current) => current.filter((item) => item.id !== id));
+    void deleteCropHistory(id);
+  }
+
+  function clearHistory() {
+    setHistory([]);
+    void clearCropHistory();
   }
 
   return (
@@ -510,6 +621,15 @@ export default function AvatarCropper() {
           )}
         </div>
       )}
+
+      <CropHistory
+        entries={history}
+        maxEntries={MAX_HISTORY_ENTRIES}
+        onClear={clearHistory}
+        onDelete={removeHistoryEntry}
+        onDownload={downloadHistoryEntry}
+        onOpen={(entry) => void openHistoryEntry(entry)}
+      />
     </div>
   );
 }
