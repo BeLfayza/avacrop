@@ -14,8 +14,11 @@ import CropViewport from "./CropViewport";
 import UploadDropzone from "./UploadDropzone";
 import {
   clampCenter,
+  clampOutputSize,
   clampZoom,
+  EXTRA_MAX_ZOOM,
   getCropSize,
+  MAX_ZOOM,
   OUTPUT_SIZE,
 } from "./cropMath";
 import {
@@ -99,8 +102,13 @@ export default function AvatarCropper() {
   const [image, setImage] = useState<ImageAsset | null>(null);
   const [center, setCenter] = useState<Point>({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
+  const [extraZoom, setExtraZoom] = useState(false);
   const [moveStep, setMoveStep] = useState(5);
   const [circularPreview, setCircularPreview] = useState(false);
+  const [customResolution, setCustomResolution] = useState(false);
+  const [resolution, setResolution] = useState(OUTPUT_SIZE);
+  const maxZoom = extraZoom ? EXTRA_MAX_ZOOM : MAX_ZOOM;
+  const outputSize = customResolution ? resolution : OUTPUT_SIZE;
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
@@ -392,9 +400,25 @@ export default function AvatarCropper() {
 
   function handleZoomChange(nextZoomValue: number) {
     if (!image) return;
-    const nextZoom = clampZoom(nextZoomValue);
+    const nextZoom = clampZoom(nextZoomValue, maxZoom);
     setZoom(nextZoom);
     setCenter((current) => clampCenter(current, image, nextZoom));
+  }
+
+  function handleExtraZoomChange(enabled: boolean) {
+    setExtraZoom(enabled);
+
+    if (!enabled) {
+      const nextZoom = clampZoom(zoom, MAX_ZOOM);
+      setZoom(nextZoom);
+      if (image) {
+        setCenter((current) => clampCenter(current, image, nextZoom));
+      }
+    }
+  }
+
+  function handleResolutionChange(size: number) {
+    setResolution(clampOutputSize(size));
   }
 
   function resetCrop() {
@@ -452,8 +476,8 @@ export default function AvatarCropper() {
     try {
       const cropSize = getCropSize(image, zoom);
       const canvas = document.createElement("canvas");
-      canvas.width = OUTPUT_SIZE;
-      canvas.height = OUTPUT_SIZE;
+      canvas.width = outputSize;
+      canvas.height = outputSize;
 
       const context = canvas.getContext("2d");
       if (!context) throw new Error("Canvas is unavailable");
@@ -468,8 +492,8 @@ export default function AvatarCropper() {
         cropSize,
         0,
         0,
-        OUTPUT_SIZE,
-        OUTPUT_SIZE,
+        outputSize,
+        outputSize,
       );
 
       const blob = await canvasToBlob(canvas);
@@ -484,7 +508,7 @@ export default function AvatarCropper() {
 
       void (async () => {
         try {
-          addHistoryEntry(await saveCropHistory(blob, downloadName));
+          addHistoryEntry(await saveCropHistory(blob, downloadName, outputSize));
         } catch {
           // Saving history is best-effort; the download already started.
         }
@@ -592,18 +616,25 @@ export default function AvatarCropper() {
           />
           <CropControls
             circularPreview={circularPreview}
+            customResolution={customResolution}
             error={error}
+            extraZoom={extraZoom}
             image={image}
             isExporting={isExporting}
             isLoading={isLoading}
+            maxZoom={maxZoom}
             moveStep={moveStep}
             onCircularPreviewChange={setCircularPreview}
+            onCustomResolutionChange={setCustomResolution}
             onDownload={() => void downloadCrop()}
+            onExtraZoomChange={handleExtraZoomChange}
             onMoveStepChange={setMoveStep}
             onNudge={nudgeImage}
             onReplace={openFileDialog}
             onReset={resetCrop}
+            onResolutionChange={handleResolutionChange}
             onZoomChange={handleZoomChange}
+            resolution={resolution}
             zoom={zoom}
           />
 

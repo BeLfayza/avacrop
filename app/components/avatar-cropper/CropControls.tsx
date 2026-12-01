@@ -1,5 +1,11 @@
-import type { CSSProperties } from "react";
-import { MAX_ZOOM, MIN_ZOOM } from "./cropMath";
+import { useState, type CSSProperties } from "react";
+import {
+  MAX_OUTPUT_SIZE,
+  MIN_OUTPUT_SIZE,
+  MIN_ZOOM,
+  OUTPUT_SIZE,
+  clampOutputSize,
+} from "./cropMath";
 import {
   ArrowIcon,
   DownloadIcon,
@@ -15,18 +21,25 @@ import styles from "./AvatarCropper.module.css";
 
 type CropControlsProps = {
   circularPreview: boolean;
+  customResolution: boolean;
   error: string | null;
+  extraZoom: boolean;
   image: ImageAsset;
   isExporting: boolean;
   isLoading: boolean;
+  maxZoom: number;
   moveStep: number;
   onCircularPreviewChange: (enabled: boolean) => void;
+  onCustomResolutionChange: (enabled: boolean) => void;
   onDownload: () => void;
+  onExtraZoomChange: (enabled: boolean) => void;
   onMoveStepChange: (step: number) => void;
   onNudge: (x: number, y: number) => void;
   onReplace: () => void;
   onReset: () => void;
+  onResolutionChange: (size: number) => void;
   onZoomChange: (zoom: number) => void;
+  resolution: number;
   zoom: number;
 };
 
@@ -41,22 +54,42 @@ function progressStyle(value: number) {
 
 export default function CropControls({
   circularPreview,
+  customResolution,
   error,
+  extraZoom,
   image,
   isExporting,
   isLoading,
+  maxZoom,
   moveStep,
   onCircularPreviewChange,
+  onCustomResolutionChange,
   onDownload,
+  onExtraZoomChange,
   onMoveStepChange,
   onNudge,
   onReplace,
   onReset,
+  onResolutionChange,
   onZoomChange,
+  resolution,
   zoom,
 }: CropControlsProps) {
-  const zoomProgress = ((zoom - MIN_ZOOM) / (MAX_ZOOM - MIN_ZOOM)) * 100;
+  const [resolutionDraft, setResolutionDraft] = useState(String(resolution));
+
+  const effectiveSize = customResolution ? resolution : OUTPUT_SIZE;
+  const zoomProgress = ((zoom - MIN_ZOOM) / (maxZoom - MIN_ZOOM)) * 100;
   const moveProgress = ((moveStep - 1) / 49) * 100;
+
+  function commitResolution() {
+    const parsed = Number.parseInt(resolutionDraft, 10);
+    const nextSize = Number.isFinite(parsed)
+      ? clampOutputSize(parsed)
+      : resolution;
+
+    onResolutionChange(nextSize);
+    setResolutionDraft(String(nextSize));
+  }
 
   return (
     <aside className={styles.controls} aria-label="Crop controls">
@@ -109,7 +142,7 @@ export default function CropControls({
             className={styles.slider}
             type="range"
             min={MIN_ZOOM}
-            max={MAX_ZOOM}
+            max={maxZoom}
             step="0.01"
             value={zoom}
             style={progressStyle(zoomProgress)}
@@ -118,11 +151,32 @@ export default function CropControls({
           <button
             type="button"
             onClick={() => onZoomChange(zoom + 0.1)}
-            disabled={zoom >= MAX_ZOOM}
+            disabled={zoom >= maxZoom}
             aria-label="Zoom in"
           >
             <PlusIcon />
           </button>
+        </div>
+
+        <div className={styles.inlineControlRow}>
+          <button
+            className={styles.inlineSwitch}
+            type="button"
+            role="switch"
+            aria-checked={extraZoom}
+            onClick={() => onExtraZoomChange(!extraZoom)}
+          >
+            <span>Extra zoom</span>
+            <span
+              className={`${styles.switchTrack} ${extraZoom ? styles.switchTrackOn : ""}`}
+              aria-hidden="true"
+            >
+              <span />
+            </span>
+          </button>
+          <span className={styles.controlValue}>
+            Up to {Math.round(maxZoom * 100)}%
+          </span>
         </div>
       </section>
 
@@ -224,6 +278,65 @@ export default function CropControls({
         </button>
       </section>
 
+      <section
+        className={styles.controlSection}
+        aria-labelledby="resolution-label"
+      >
+        <div className={styles.controlLabel}>
+          <span id="resolution-label">Output size</span>
+          <span className={styles.controlValue}>
+            {effectiveSize} × {effectiveSize}
+          </span>
+        </div>
+
+        <div className={styles.inlineControlRow}>
+          <button
+            className={styles.inlineSwitch}
+            type="button"
+            role="switch"
+            aria-checked={customResolution}
+            onClick={() => onCustomResolutionChange(!customResolution)}
+          >
+            <span>Custom resolution</span>
+            <span
+              className={`${styles.switchTrack} ${customResolution ? styles.switchTrackOn : ""}`}
+              aria-hidden="true"
+            >
+              <span />
+            </span>
+          </button>
+        </div>
+
+        {customResolution && (
+          <div className={styles.resolutionRow}>
+            <span className={styles.resolutionField}>
+              <input
+                className={styles.resolutionInput}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                value={resolutionDraft}
+                aria-label="Output resolution in pixels"
+                onChange={(event) =>
+                  setResolutionDraft(event.target.value.replace(/[^0-9]/g, ""))
+                }
+                onBlur={commitResolution}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    commitResolution();
+                  }
+                }}
+              />
+              <span aria-hidden="true">px</span>
+            </span>
+            <span className={styles.resolutionHint}>
+              {MIN_OUTPUT_SIZE}–{MAX_OUTPUT_SIZE} px
+            </span>
+          </div>
+        )}
+      </section>
+
       <div className={styles.exportSection}>
         {error && (
           <p className={styles.inlineError} role="alert">
@@ -240,7 +353,9 @@ export default function CropControls({
           <DownloadIcon />
         </button>
         <div className={styles.exportMeta}>
-          <span>1024 × 1024</span>
+          <span>
+            {effectiveSize} × {effectiveSize}
+          </span>
           <span>Square crop</span>
         </div>
       </div>

@@ -1,3 +1,5 @@
+import { OUTPUT_SIZE } from "./cropMath";
+
 export const MAX_HISTORY_ENTRIES = 12;
 
 const DB_NAME = "avacrop";
@@ -9,6 +11,7 @@ export type StoredCrop = {
   createdAt: number;
   fileName: string;
   id: string;
+  resolution: number;
   size: number;
 };
 
@@ -86,18 +89,28 @@ async function readAllEntries() {
 }
 
 export async function readCropHistory(): Promise<StoredCrop[]> {
-  return sortNewest(await readAllEntries()).slice(0, MAX_HISTORY_ENTRIES);
+  const entries = sortNewest(await readAllEntries()).slice(
+    0,
+    MAX_HISTORY_ENTRIES,
+  );
+
+  return entries.map((item) => ({
+    ...item,
+    resolution: item.resolution ?? OUTPUT_SIZE,
+  }));
 }
 
 export async function saveCropHistory(
   blob: Blob,
   fileName: string,
+  resolution: number,
 ): Promise<StoredCrop> {
   const entry: StoredCrop = {
     blob,
     createdAt: Date.now(),
     fileName,
     id: createId(),
+    resolution,
     size: blob.size,
   };
 

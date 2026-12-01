@@ -1,5 +1,4 @@
 import Image from "next/image";
-import { OUTPUT_SIZE } from "./cropMath";
 import type { CropHistoryItem } from "./history";
 import { DownloadIcon, TrashIcon } from "./Icons";
 import styles from "./AvatarCropper.module.css";
@@ -71,8 +70,8 @@ export default function CropHistory({
                 <Image
                   src={entry.url}
                   alt=""
-                  width={OUTPUT_SIZE}
-                  height={OUTPUT_SIZE}
+                  width={entry.resolution}
+                  height={entry.resolution}
                   unoptimized
                   draggable={false}
                 />
@@ -86,7 +85,11 @@ export default function CropHistory({
                   {entry.fileName}
                 </span>
                 <span className={styles.historyMeta}>
-                  {formatDate(entry.createdAt)} · {formatBytes(entry.size)}
+                  {entry.resolution} × {entry.resolution} ·{" "}
+                  {formatBytes(entry.size)}
+                </span>
+                <span className={styles.historyMeta}>
+                  {formatDate(entry.createdAt)}
                 </span>
               </div>
 

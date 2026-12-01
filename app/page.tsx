@@ -42,11 +42,6 @@ export default function Home() {
         </div>
       </header>
       <main id="top" className={styles.main}>
-        <section className={styles.hero} aria-labelledby="page-title">
-          <h1 id="page-title" className={styles.title}>
-            Crop your avatar
-          </h1>
-        </section>
         <AvatarCropper />
       </main>
     </div>

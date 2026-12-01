@@ -722,6 +722,79 @@
   line-height: 1.4;
 }
 
+.inlineControlRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.inlineSwitch {
+  display: inline-flex;
+  padding: 4px 0;
+  cursor: pointer;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.625rem;
+  transition: color 150ms ease;
+}
+
+.inlineSwitch:hover {
+  color: var(--text);
+}
+
+.inlineSwitch .switchTrack {
+  margin: 0;
+}
+
+.resolutionRow {
+  display: flex;
+  margin-top: 10px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.resolutionField {
+  display: inline-flex;
+  height: 34px;
+  padding: 0 10px;
+  align-items: center;
+  gap: 3px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--black);
+  color: var(--subtle);
+  font-family: var(--font-geist-mono), monospace;
+  font-size: 0.5rem;
+  transition: border-color 150ms ease;
+}
+
+.resolutionField:focus-within {
+  border-color: var(--white);
+}
+
+.resolutionInput {
+  width: 54px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.6875rem;
+  text-align: right;
+  outline: none;
+}
+
+.resolutionHint {
+  color: var(--subtle);
+  font-family: var(--font-geist-mono), monospace;
+  font-size: 0.5rem;
+}
+
 .shapeToggle {
   display: grid;
   width: 100%;
