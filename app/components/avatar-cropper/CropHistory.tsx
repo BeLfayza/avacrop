@@ -1,7 +1,7 @@
 import Image from "next/image";
 import type { CropHistoryItem } from "./history";
-import { DownloadIcon, TrashIcon } from "./Icons";
-import styles from "./AvatarCropper.module.css";
+import { DownloadIcon, ImageIcon, TrashIcon } from "./Icons";
+import styles from "./Picker.module.css";
 
 type CropHistoryProps = {
   entries: CropHistoryItem[];
@@ -35,9 +35,10 @@ export default function CropHistory({
   onOpen,
 }: CropHistoryProps) {
   return (
-    <section className={styles.history} aria-labelledby="history-title">
-      <div className={styles.historyHeader}>
+    <section className={styles.panel} aria-labelledby="history-title">
+      <div className={styles.panelHead}>
         <div>
+          <span className={styles.stepLabel}>02 — Library</span>
           <h2 id="history-title">Recent crops</h2>
           <p>Stored on this device only.</p>
         </div>
@@ -46,7 +47,7 @@ export default function CropHistory({
             {entries.length} / {maxEntries}
           </span>
           <button
-            className={styles.clearHistoryButton}
+            className={styles.clearButton}
             type="button"
             onClick={onClear}
             disabled={!entries.length}
@@ -57,11 +58,11 @@ export default function CropHistory({
       </div>
 
       {entries.length ? (
-        <ul className={styles.historyGrid}>
+        <ul className={styles.historyList}>
           {entries.map((entry) => (
             <li className={styles.historyCard} key={entry.id}>
               <button
-                className={styles.historyThumb}
+                className={styles.thumb}
                 type="button"
                 onClick={() => onOpen(entry)}
                 aria-label={`Open ${entry.fileName} in the editor`}
@@ -75,27 +76,27 @@ export default function CropHistory({
                   unoptimized
                   draggable={false}
                 />
-                <span className={styles.historyThumbOverlay} aria-hidden="true">
+                <span className={styles.thumbOverlay} aria-hidden="true">
                   Edit
                 </span>
               </button>
 
-              <div className={styles.historyInfo}>
-                <span className={styles.historyName} title={entry.fileName}>
+              <div className={styles.info}>
+                <span className={styles.name} title={entry.fileName}>
                   {entry.fileName}
                 </span>
-                <span className={styles.historyMeta}>
+                <span className={styles.meta}>
                   {entry.resolution} × {entry.resolution} ·{" "}
                   {formatBytes(entry.size)}
                 </span>
-                <span className={styles.historyMeta}>
+                <span className={styles.meta}>
                   {formatDate(entry.createdAt)}
                 </span>
               </div>
 
-              <div className={styles.historyCardActions}>
+              <div className={styles.cardActions}>
                 <button
-                  className={styles.historyAction}
+                  className={styles.actionButton}
                   type="button"
                   onClick={() => onDownload(entry)}
                   aria-label={`Download ${entry.fileName}`}
@@ -104,7 +105,7 @@ export default function CropHistory({
                   <DownloadIcon />
                 </button>
                 <button
-                  className={`${styles.historyAction} ${styles.historyActionDanger}`}
+                  className={`${styles.actionButton} ${styles.actionDanger}`}
                   type="button"
                   onClick={() => onDelete(entry.id)}
                   aria-label={`Delete ${entry.fileName}`}
@@ -117,9 +118,18 @@ export default function CropHistory({
           ))}
         </ul>
       ) : (
-        <p className={styles.historyEmpty}>
-          Downloaded crops are saved here so you can download or edit them again.
-        </p>
+        <div className={styles.historyEmpty}>
+          <div className={styles.emptyInner}>
+            <span className={styles.emptyIcon}>
+              <ImageIcon />
+            </span>
+            <strong>Nothing here yet</strong>
+            <p>
+              Downloaded crops are kept here so you can download or edit them
+              again.
+            </p>
+          </div>
+        </div>
       )}
     </section>
   );

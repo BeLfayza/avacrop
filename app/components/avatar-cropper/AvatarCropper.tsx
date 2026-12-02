@@ -6,21 +6,10 @@ import {
   useRef,
   useState,
   type ChangeEvent,
-  type DragEvent,
 } from "react";
-import CropControls from "./CropControls";
-import CropHistory from "./CropHistory";
-import CropViewport from "./CropViewport";
-import UploadDropzone from "./UploadDropzone";
-import {
-  clampCenter,
-  clampOutputSize,
-  clampZoom,
-  EXTRA_MAX_ZOOM,
-  getCropSize,
-  MAX_ZOOM,
-  OUTPUT_SIZE,
-} from "./cropMath";
+import EditorScreen from "./EditorScreen";
+import PickerScreen from "./PickerScreen";
+import { clampOutputSize, OUTPUT_SIZE } from "./cropMath";
 import {
   MAX_HISTORY_ENTRIES,
   clearCropHistory,
@@ -30,8 +19,8 @@ import {
   type CropHistoryItem,
   type StoredCrop,
 } from "./history";
-import type { ImageAsset, Point } from "./types";
-import styles from "./AvatarCropper.module.css";
+import type { CropRect, ImageAsset } from "./types";
+import styles from "./Picker.module.css";
 
 const MAX_FILE_SIZE = 25 * 1024 * 1024;
 const MAX_REMOTE_URL_LENGTH = 4096;
@@ -98,21 +87,11 @@ export default function AvatarCropper() {
   const inputRef = useRef<HTMLInputElement>(null);
   const objectUrlRef = useRef<string | null>(null);
   const loadRequestRef = useRef(0);
-  const editorDragDepth = useRef(0);
   const [image, setImage] = useState<ImageAsset | null>(null);
-  const [center, setCenter] = useState<Point>({ x: 0, y: 0 });
-  const [zoom, setZoom] = useState(1);
-  const [extraZoom, setExtraZoom] = useState(false);
-  const [moveStep, setMoveStep] = useState(5);
-  const [circularPreview, setCircularPreview] = useState(false);
-  const [customResolution, setCustomResolution] = useState(false);
   const [resolution, setResolution] = useState(OUTPUT_SIZE);
-  const maxZoom = extraZoom ? EXTRA_MAX_ZOOM : MAX_ZOOM;
-  const outputSize = customResolution ? resolution : OUTPUT_SIZE;
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
-  const [isReplacementDrag, setIsReplacementDrag] = useState(false);
   const [remoteStatus, setRemoteStatus] = useState<RemoteStatus>("idle");
   const [remoteOrigin, setRemoteOrigin] = useState<string | null>(null);
   const remoteAbortRef = useRef<AbortController | null>(null);
@@ -181,12 +160,6 @@ export default function AvatarCropper() {
       };
 
       setImage(nextImage);
-      setCenter({
-        x: nextImage.width / 2,
-        y: nextImage.height / 2,
-      });
-      setZoom(1);
-      setCircularPreview(false);
     },
     [],
   );
@@ -201,6 +174,45 @@ export default function AvatarCropper() {
       [entry, ...current].slice(0, MAX_HISTORY_ENTRIES),
     );
   }, []);
+
+  const closeEditor = useCallback(() => {
+    loadRequestRef.current += 1;
+    remoteAbortRef.current?.abort();
+    remoteAbortRef.current = null;
+
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = null;
+    }
+
+    setImage(null);
+    setError(null);
+    setIsLoading(false);
+    setRemoteStatus("idle");
+    setRemoteOrigin(null);
+  }, []);
+
+  useEffect(() => {
+    if (!image) return;
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") closeEditor();
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [image, closeEditor]);
+
+  useEffect(() => {
+    if (!image) return;
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [image]);
 
   const handleFile = useCallback(async (file: File) => {
     setError(null);
@@ -337,12 +349,7 @@ export default function AvatarCropper() {
           );
         }
 
-        commitImage(
-          element,
-          nextUrl,
-          fileNameFromUrl(parsedUrl),
-          blob.size,
-        );
+        commitImage(element, nextUrl, fileNameFromUrl(parsedUrl), blob.size);
         setRemoteStatus("loaded");
         setRemoteOrigin(originLabel || "the provided link");
       } catch (loadError) {
@@ -376,8 +383,8 @@ export default function AvatarCropper() {
     const originLabel = REMOTE_SOURCE_LABELS[source] || null;
     let cancelled = false;
 
-    // Start after mount so the initial render has already painted the
-    // dropzone; this also keeps the effect free of synchronous state updates.
+    // Start after mount so the initial render has already painted the picker;
+    // this also keeps the effect free of synchronous state updates.
     queueMicrotask(() => {
       if (!cancelled) void loadRemoteImage(rawImage, originLabel);
     });
@@ -398,86 +405,20 @@ export default function AvatarCropper() {
     inputRef.current?.click();
   }
 
-  function handleZoomChange(nextZoomValue: number) {
-    if (!image) return;
-    const nextZoom = clampZoom(nextZoomValue, maxZoom);
-    setZoom(nextZoom);
-    setCenter((current) => clampCenter(current, image, nextZoom));
-  }
-
-  function handleExtraZoomChange(enabled: boolean) {
-    setExtraZoom(enabled);
-
-    if (!enabled) {
-      const nextZoom = clampZoom(zoom, MAX_ZOOM);
-      setZoom(nextZoom);
-      if (image) {
-        setCenter((current) => clampCenter(current, image, nextZoom));
-      }
-    }
-  }
-
   function handleResolutionChange(size: number) {
     setResolution(clampOutputSize(size));
   }
 
-  function resetCrop() {
-    if (!image) return;
-    setZoom(1);
-    setCenter({ x: image.width / 2, y: image.height / 2 });
-  }
-
-  function nudgeImage(x: number, y: number) {
-    if (!image) return;
-    const cropSize = getCropSize(image, zoom);
-    const sourceStep = (cropSize / OUTPUT_SIZE) * moveStep;
-
-    setCenter((current) =>
-      clampCenter(
-        {
-          x: current.x - x * sourceStep,
-          y: current.y - y * sourceStep,
-        },
-        image,
-        zoom,
-      ),
-    );
-  }
-
-  function handleEditorDragEnter(event: DragEvent<HTMLDivElement>) {
-    event.preventDefault();
-    editorDragDepth.current += 1;
-    setIsReplacementDrag(true);
-  }
-
-  function handleEditorDragLeave(event: DragEvent<HTMLDivElement>) {
-    event.preventDefault();
-    editorDragDepth.current -= 1;
-    if (editorDragDepth.current <= 0) {
-      editorDragDepth.current = 0;
-      setIsReplacementDrag(false);
-    }
-  }
-
-  function handleEditorDrop(event: DragEvent<HTMLDivElement>) {
-    event.preventDefault();
-    editorDragDepth.current = 0;
-    setIsReplacementDrag(false);
-    const file = event.dataTransfer.files[0];
-    if (file) void handleFile(file);
-  }
-
-  async function downloadCrop() {
+  async function downloadCrop(crop: CropRect, circular = false) {
     if (!image) return;
 
     setError(null);
     setIsExporting(true);
 
     try {
-      const cropSize = getCropSize(image, zoom);
       const canvas = document.createElement("canvas");
-      canvas.width = outputSize;
-      canvas.height = outputSize;
+      canvas.width = resolution;
+      canvas.height = resolution;
 
       const context = canvas.getContext("2d");
       if (!context) throw new Error("Canvas is unavailable");
@@ -486,15 +427,32 @@ export default function AvatarCropper() {
       context.imageSmoothingQuality = "high";
       context.drawImage(
         image.element,
-        center.x - cropSize / 2,
-        center.y - cropSize / 2,
-        cropSize,
-        cropSize,
+        crop.x,
+        crop.y,
+        crop.width,
+        crop.height,
         0,
         0,
-        outputSize,
-        outputSize,
+        resolution,
+        resolution,
       );
+
+      if (circular) {
+        context.globalCompositeOperation = "destination-in";
+        context.beginPath();
+        context.ellipse(
+          resolution / 2,
+          resolution / 2,
+          resolution / 2,
+          resolution / 2,
+          0,
+          0,
+          Math.PI * 2,
+        );
+        context.fillStyle = "#ffffff";
+        context.fill();
+        context.globalCompositeOperation = "source-over";
+      }
 
       const blob = await canvasToBlob(canvas);
       const downloadUrl = URL.createObjectURL(blob);
@@ -508,7 +466,7 @@ export default function AvatarCropper() {
 
       void (async () => {
         try {
-          addHistoryEntry(await saveCropHistory(blob, downloadName, outputSize));
+          addHistoryEntry(await saveCropHistory(blob, downloadName, resolution));
         } catch {
           // Saving history is best-effort; the download already started.
         }
@@ -567,100 +525,49 @@ export default function AvatarCropper() {
   }
 
   return (
-    <div className={styles.cropper}>
+    <>
       <input
         ref={inputRef}
         className={styles.hiddenInput}
         type="file"
         accept="image/*"
         aria-label="Choose image to crop"
+        tabIndex={-1}
         onChange={handleInputChange}
       />
 
-      {image && remoteOrigin && (
-        <p className={styles.remoteBanner} role="status">
-          <span className={styles.remoteDot} aria-hidden="true" />
-          <span>
-            Image loaded from <strong>{remoteOrigin}</strong>
-            {" — "}
-            processed on your device
-          </span>
-        </p>
-      )}
-
-      {!image ? (
-        <UploadDropzone
+      {image ? (
+        <EditorScreen
+          key={image.url}
           error={error}
+          image={image}
+          isExporting={isExporting}
+          isLoading={isLoading}
+          onBack={closeEditor}
+          onDownload={(crop, circular) => void downloadCrop(crop, circular)}
+          onFile={(file) => void handleFile(file)}
+          onReplace={openFileDialog}
+          onResolutionChange={handleResolutionChange}
+          remoteOrigin={remoteOrigin}
+          resolution={resolution}
+        />
+      ) : (
+        <PickerScreen
+          error={error}
+          history={history}
           isLoading={isLoading}
           loadingMessage={
             remoteStatus === "loading" ? "Loading image from link…" : undefined
           }
+          maxHistoryEntries={MAX_HISTORY_ENTRIES}
           onBrowse={openFileDialog}
+          onClearHistory={clearHistory}
+          onDeleteHistory={removeHistoryEntry}
+          onDownloadHistory={downloadHistoryEntry}
           onFile={(file) => void handleFile(file)}
+          onOpenHistory={(entry) => void openHistoryEntry(entry)}
         />
-      ) : (
-        <div
-          className={styles.editor}
-          onDragEnter={handleEditorDragEnter}
-          onDragOver={(event) => event.preventDefault()}
-          onDragLeave={handleEditorDragLeave}
-          onDrop={handleEditorDrop}
-        >
-          <CropViewport
-            center={center}
-            circularPreview={circularPreview}
-            image={image}
-            moveStep={moveStep}
-            onCenterChange={setCenter}
-            zoom={zoom}
-          />
-          <CropControls
-            circularPreview={circularPreview}
-            customResolution={customResolution}
-            error={error}
-            extraZoom={extraZoom}
-            image={image}
-            isExporting={isExporting}
-            isLoading={isLoading}
-            maxZoom={maxZoom}
-            moveStep={moveStep}
-            onCircularPreviewChange={setCircularPreview}
-            onCustomResolutionChange={setCustomResolution}
-            onDownload={() => void downloadCrop()}
-            onExtraZoomChange={handleExtraZoomChange}
-            onMoveStepChange={setMoveStep}
-            onNudge={nudgeImage}
-            onReplace={openFileDialog}
-            onReset={resetCrop}
-            onResolutionChange={handleResolutionChange}
-            onZoomChange={handleZoomChange}
-            resolution={resolution}
-            zoom={zoom}
-          />
-
-          {isReplacementDrag && (
-            <div className={styles.replaceOverlay} aria-hidden="true">
-              <span>Drop to replace image</span>
-            </div>
-          )}
-
-          {isLoading && (
-            <div className={styles.loadingOverlay} role="status">
-              <span className={styles.spinner} />
-              Reading image…
-            </div>
-          )}
-        </div>
       )}
-
-      <CropHistory
-        entries={history}
-        maxEntries={MAX_HISTORY_ENTRIES}
-        onClear={clearHistory}
-        onDelete={removeHistoryEntry}
-        onDownload={downloadHistoryEntry}
-        onOpen={(entry) => void openHistoryEntry(entry)}
-      />
-    </div>
+    </>
   );
 }

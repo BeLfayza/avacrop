@@ -3,6 +3,15 @@ export type Point = {
   y: number;
 };
 
+export type CropRect = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+export type CropShape = "square" | "circle";
+
 export type ImageAsset = {
   element: HTMLImageElement;
   fileName: string;

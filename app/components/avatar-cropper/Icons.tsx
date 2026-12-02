@@ -84,6 +84,24 @@ export function TrashIcon(props: IconProps) {
   );
 }
 
+export function BackIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+      <path d="M19 12H5m0 0 6-6m-6 6 6 6" />
+    </svg>
+  );
+}
+
+export function SlidersIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+      <path d="M4 7h9m4 0h3M4 17h4m4 0h8" />
+      <circle cx="15.5" cy="7" r="2.2" />
+      <circle cx="9.5" cy="17" r="2.2" />
+    </svg>
+  );
+}
+
 export function ArrowIcon(props: IconProps) {
   return (
     <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" {...props}>
